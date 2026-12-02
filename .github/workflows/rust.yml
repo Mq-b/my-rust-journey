@@ -5,12 +5,18 @@ on:
     branches: [ "master" ]
   pull_request:
     branches: [ "master" ]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   build:
+    if: github.event_name != 'release'
     strategy:
       fail-fast: false
       matrix:
@@ -98,7 +104,54 @@ jobs:
           }
 
       - name: Upload artifacts
+        if: github.event_name != 'release'
         uses: actions/upload-artifact@v4
         with:
           name: rust-learning-${{ matrix.os }}
           path: dist/
+
+      - name: Archive release assets (Linux)
+        if: github.event_name == 'release' && runner.os == 'Linux'
+        run: |
+          mkdir -p archives
+          tar -czf archives/rust-learning-${{ matrix.os }}.tar.gz -C dist .
+
+      - name: Archive release assets (Windows)
+        if: github.event_name == 'release' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path archives | Out-Null
+          Compress-Archive -Path dist/* -DestinationPath archives/rust-learning-${{ matrix.os }}.zip
+
+      - name: Upload release archive
+        if: github.event_name == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          path: archives/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish-release:
+    if: github.event_name == 'release'
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" \
+            release-assets/rust-learning-ubuntu-latest.tar.gz \
+            release-assets/rust-learning-ubuntu-22.04.tar.gz \
+            release-assets/rust-learning-windows-latest.zip
